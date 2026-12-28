@@ -251,13 +251,14 @@ function renderTabs() {
     h('button', { type: 'button', 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; $('#main').scrollTop = 0; render(); } }, icon(id), name)));
 }
 
-function moduleCard(m, { live, overlap, len = 0 } = {}) {
+function moduleCard(m, { live, overlap, len = 0, any } = {}) {
   const items = attached(m);
   const lead = items.find(i => safePhoto(i.photo)) || items[0];
   return h('article.mod' + (live ? '.live' : ''), { 'data-len': len },
     h('button.open', { type: 'button', 'aria-label': `Open ${m.title}`, onclick: () => openDetail(m.id) }),
     lead && picture(lead),
     h('div.body', {},
+      (m.start || any) && h('div.t', {}, m.start ? m.start + (m.end ? '–' + m.end : '') : 'Any time'),
       h('h3', {}, m.title),
       overlap && h('p.warn', {}, 'Overlaps with the module before'),
       m.notes && h('p', {}, m.notes),
@@ -268,7 +269,8 @@ const placeLink = l => h('a.loc', { href: mapsUrl(l), target: '_blank', rel: 'no
   icon('pin'), h('span', {}, placeName(l)));
 
 function dayView() {
-  const all = modulesOn(date), view = h('div.view.day');
+  const all = modulesOn(date);
+  let view = h('div.view.day');
   if (!all.length) {
     view.append(h('div.empty', {},
       h('h2', {}, 'Nothing planned yet'),
@@ -276,7 +278,9 @@ function dayView() {
       h('button.btn.main', { type: 'button', onclick: () => editModule() }, 'Add module')));
     return view;
   }
-  view.append(sizeBar(view));
+  const page = view, bar = sizeBar(page);
+  view = h('div.list');
+  page.append(bar, view);
   const loose = all.filter(m => !m.start), timed = all.filter(m => m.start);
   const timedGroups = new Set(timed.map(groupOf).filter(Boolean));
   // Any-time modules join their group's section. Without a timed section they are listed first.
@@ -317,7 +321,7 @@ function dayView() {
       box = run.sec.body;
       if (!seenGroups.has(g)) {
         const mine = loose.filter(x => groupOf(x) === g);
-        box.append(...mine.map(x => h('div.line', {}, h('div.at', {}, h('small.solo', {}, 'Any time')), moduleCard(x))));
+        box.append(...mine.map(x => h('div.line', {}, h('div.at', {}, h('small.solo', {}, 'Any time')), moduleCard(x, { any: true }))));
         run.count += mine.length;
       }
       seenGroups.add(g);
@@ -332,9 +336,9 @@ function dayView() {
   }
   endRun();
   if (!nowShown && timed.length) view.append(nowLine());
-  view.append(h('button.btn.wide', { type: 'button', onclick: () => groupDay() }, 'Group modules'));
-  view.querySelectorAll('[data-len]').forEach(el => el.style.setProperty('--len', el.dataset.len));
-  return view;
+  page.append(h('button.btn.wide', { type: 'button', onclick: () => groupDay() }, 'Group modules'));
+  page.querySelectorAll('[data-len]').forEach(el => el.style.setProperty('--len', el.dataset.len));
+  return page;
 }
 
 // Sets how tall modules and groups are drawn. The choice is remembered on this phone.
@@ -375,7 +379,8 @@ function groupSection(g, again) {
     el, body,
     finish(count, from, to, now) {
       const n = `${count} ${count === 1 ? 'module' : 'modules'}`;
-      info.textContent = from == null ? n : `${clock(from)}${to > from ? '–' + clock(to) : ''}, ${n}`;
+      if (from == null) info.append(n);
+      else info.append(clock(from) + (to > from ? '–' + clock(to) : ''), h('span.count', {}, ', ' + n));
       if (from != null && now >= from && now < to) el.classList.add('live');
     }
   };
@@ -663,19 +668,11 @@ function pickOnMap(point, use) {
 }
 
 /* ---------- module form ---------- */
-const join = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l.at(-1);
-function suggestTitle(ids) {
-  const items = ids.map(i => data.items.get(i)).filter(Boolean), of = k => items.filter(i => i.kind === k).map(i => i.label);
-  const act = of('activity'), who = of('person'), where = of('place');
-  if (act.length || who.length) return (join(act) || 'Meeting') + (who.length ? ' with ' + join(who) : '');
-  return join(where);
-}
-
 function editModule(src = {}) {
   const isNew = !src.id;
   const base = { date, title: '', notes: '', items: [], loc: null, group: '', start: '', end: '', ...src };
-  let chosen = base.items.filter(i => data.items.has(i)), autoTitle = !base.title, lastStart = base.start, usual = 0;
-  const title = h('input', { type: 'text', value: base.title, autocomplete: 'off', maxlength: 200, oninput: () => { autoTitle = !title.value; } });
+  let chosen = base.items.filter(i => data.items.has(i)), lastStart = base.start, usual = 0;
+  const title = h('input', { type: 'text', value: base.title, autocomplete: 'off', maxlength: 200 });
   const day = h('input', { type: 'date', value: base.date });
   const start = h('input', { type: 'time', value: base.start }), end = h('input', { type: 'time', value: base.end });
   const notes = h('textarea', { value: base.notes });
@@ -691,7 +688,6 @@ function editModule(src = {}) {
   const choose = i => {
     const on = chosen.includes(i.id);
     chosen = on ? chosen.filter(x => x !== i.id) : [...chosen, i.id];
-    if (autoTitle) title.value = suggestTitle(chosen);
     if (!on) {
       if (hasPlace(i.loc) && loc.empty()) loc.set(i.loc);
       if (i.mins) usual = i.mins;

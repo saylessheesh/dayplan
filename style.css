@@ -82,6 +82,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 #tabs button:focus-visible{outline-offset:-4px}
 
 /* size of modules in the day */
+.t{display:none}
 .size{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:4px;margin:-16px -16px 8px;padding:2px 8px;background:var(--bg);border-bottom:1px solid var(--line)}
 .size button{width:46px;height:44px;display:grid;place-items:center;border-radius:12px;flex:none}
 .size button:disabled{opacity:.35}
@@ -105,24 +106,6 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 [data-size="2"] .minis{display:none}
 [data-size="2"] .loc{margin:0 0 -7px}
 [data-size="2"] .at{padding-top:7px}
-[data-size="1"] .mod{min-height:44px;margin-bottom:3px}
-[data-size="1"] .gap{height:26px;min-height:26px;margin-bottom:3px;font-size:14px}
-[data-size="1"] .pic{width:44px;font-size:19px}
-[data-size="1"] .body{padding:4px 12px;align-self:center}
-[data-size="1"] .at{padding-top:3px;font-size:16px}
-[data-size="1"] .at small{font-size:14px}
-[data-size="0"] .mod{min-height:32px;margin-bottom:2px}
-[data-size="0"] :is(.pic,.gap){display:none}
-[data-size="0"] .body{padding:4px 12px;align-self:center}
-[data-size="0"] .body h3{font-size:16px}
-[data-size="0"] .at{padding-top:7px;font-size:15px}
-[data-size="0"] .at small:not(.solo){display:none}
-[data-size="0"] .at small{font-size:14px;line-height:1.2;white-space:nowrap}
-:is([data-size="0"],[data-size="1"]) :is(.body p,.minis,.loc){display:none}
-:is([data-size="0"],[data-size="1"]) .body h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-:is([data-size="0"],[data-size="1"]) .mod:has(.warn) h3{color:var(--danger)}
-:is([data-size="0"],[data-size="1"]) .sub{margin:10px 0 5px;font-size:15px}
-:is([data-size="0"],[data-size="1"]) .nowline{margin:0 0 3px;font-size:15px}
 
 /* saved */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:14px 10px}
@@ -222,13 +205,40 @@ input:focus,textarea:focus{outline:3px solid var(--gold);outline-offset:-1px}
 .gedit{padding:0 14px 0 8px}
 [data-size="2"] .group{margin:8px 0 10px}
 [data-size="2"] .fold{min-height:48px;padding-block:4px}
-:is([data-size="0"],[data-size="1"]) .group{margin:6px 0 7px}
-:is([data-size="0"],[data-size="1"]) .gbody{padding-top:4px}
-:is([data-size="0"],[data-size="1"]) .fold{min-height:44px;padding-block:3px}
-:is([data-size="0"],[data-size="1"]) .fold b{font-size:16px}
-:is([data-size="0"],[data-size="1"]) .fold small{font-size:14px;line-height:1.2;display:block}
-[data-size="0"] .fold{min-height:36px;padding-block:1px}
-[data-size="0"] .fold span{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px}
+
+/* the two smallest sizes: two columns, earlier modules on the left */
+:is([data-size="0"],[data-size="1"]){padding-inline:10px}
+:is([data-size="0"],[data-size="1"]) .size{margin-inline:-10px}
+:is([data-size="0"],[data-size="1"]) .list{column-count:2;column-gap:10px}
+:is([data-size="0"],[data-size="1"]) :is(.line,.mod,.ghead,.nowline,.gap){break-inside:avoid}
+:is([data-size="0"],[data-size="1"]) :is(.ghead,.sub){break-after:avoid}
+:is([data-size="0"],[data-size="1"]) .line{display:block}
+:is([data-size="0"],[data-size="1"]) :is(.at,.minis,.loc,.body p,.gedit,.count){display:none}
+:is([data-size="0"],[data-size="1"]) .t{display:block;font-size:13px;line-height:1.2;font-stretch:80%;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+:is([data-size="0"],[data-size="1"]) .body{padding:4px 8px;align-self:center}
+:is([data-size="0"],[data-size="1"]) .body h3{font-size:15px;line-height:1.2;font-stretch:90%;overflow:hidden}
+:is([data-size="0"],[data-size="1"]) .mod:has(.warn) h3{color:var(--danger)}
+:is([data-size="0"],[data-size="1"]) .sub{margin:0 0 5px;font-size:15px}
+:is([data-size="0"],[data-size="1"]) .mod+.sub,:is([data-size="0"],[data-size="1"]) .group+.sub{padding-top:8px}
+:is([data-size="0"],[data-size="1"]) .nowline{margin:0 0 3px;font-size:15px;grid-template-columns:36px 1fr;column-gap:6px}
+:is([data-size="0"],[data-size="1"]) .group{margin:0 0 8px;border-left-width:4px}
+:is([data-size="0"],[data-size="1"]) .gbody{padding:4px 0 1px 4px}
+:is([data-size="0"],[data-size="1"]) .fold{padding:3px 0 3px 4px;gap:4px;min-height:44px}
+:is([data-size="0"],[data-size="1"]) .fold svg{width:18px;height:18px}
+:is([data-size="0"],[data-size="1"]) .fold b{font-size:15px;font-stretch:100%}
+:is([data-size="0"],[data-size="1"]) .fold small{font-size:13px;line-height:1.2;display:block;font-stretch:80%}
+:is([data-size="0"],[data-size="1"]) .gadd{width:44px}
+:is([data-size="0"],[data-size="1"]) .fold[aria-expanded=false]~.gadd{border-radius:0 14px 14px 0}
+:is([data-size="0"],[data-size="1"]) .mod.live .pic{border-left-width:4px}
+[data-size="1"] .mod{min-height:54px;margin-bottom:4px}
+[data-size="1"] .pic{width:52px;font-size:21px}
+[data-size="1"] .body h3{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+[data-size="1"] .gap{height:28px;min-height:28px;margin-bottom:4px;padding:0 8px;font-size:13px}
+[data-size="0"] .mod{min-height:38px;margin-bottom:3px}
+[data-size="0"] .pic{width:38px;font-size:17px}
+[data-size="0"] .body{padding-block:2px}
+[data-size="0"] .body h3{white-space:nowrap;text-overflow:ellipsis}
+[data-size="0"] .gap{display:none}
 
 /* detail */
 .when{font-size:18px;font-stretch:88%;font-variant-numeric:tabular-nums}

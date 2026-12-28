@@ -1,5 +1,5 @@
 // Raise this number whenever you change any file, so phones pick up the update.
-const VERSION = 3;
+const VERSION = 5;
 
 const SHELL = `dayplan-shell-${VERSION}`;
 const TILES = 'dayplan-tiles';
