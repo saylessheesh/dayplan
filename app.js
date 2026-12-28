@@ -21,7 +21,7 @@ function h(tag, props, ...kids) {
 }
 
 const ICONS = {
-  plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12l5 5 9-10',
+  plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12l5 5 9-10',
   left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', down: 'M6 9l6 6 6-6',
   day: 'M4 6h16M4 12h10M4 18h13', map: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14',
   saved: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 20c1-4 4-6 8-6s7 2 8 6',
@@ -251,10 +251,10 @@ function renderTabs() {
     h('button', { type: 'button', 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; $('#main').scrollTop = 0; render(); } }, icon(id), name)));
 }
 
-function moduleCard(m, { live, overlap, height } = {}) {
+function moduleCard(m, { live, overlap, len = 0 } = {}) {
   const items = attached(m);
   const lead = items.find(i => safePhoto(i.photo)) || items[0];
-  return h('article.mod' + (live ? '.live' : ''), { style: { minHeight: (height || 64) + 'px' } },
+  return h('article.mod' + (live ? '.live' : ''), { 'data-len': len },
     h('button.open', { type: 'button', 'aria-label': `Open ${m.title}`, onclick: () => openDetail(m.id) }),
     lead && picture(lead),
     h('div.body', {},
@@ -268,7 +268,7 @@ const placeLink = l => h('a.loc', { href: mapsUrl(l), target: '_blank', rel: 'no
   icon('pin'), h('span', {}, placeName(l)));
 
 function dayView() {
-  const all = modulesOn(date), view = h('div.view');
+  const all = modulesOn(date), view = h('div.view.day');
   if (!all.length) {
     view.append(h('div.empty', {},
       h('h2', {}, 'Nothing planned yet'),
@@ -276,6 +276,7 @@ function dayView() {
       h('button.btn.main', { type: 'button', onclick: () => editModule() }, 'Add module')));
     return view;
   }
+  view.append(sizeBar(view));
   const loose = all.filter(m => !m.start), timed = all.filter(m => m.start);
   const timedGroups = new Set(timed.map(groupOf).filter(Boolean));
   // Any-time modules join their group's section. Without a timed section they are listed first.
@@ -305,7 +306,7 @@ function dayView() {
       const from = cursor, free = s - cursor, group = run ? g.id : '';
       if (!nowShown && now < from) box.append(nowLine());
       box.append(h('div.line', {}, h('span'), h('button.gap', {
-        type: 'button', style: { height: Math.min(130, free * 0.55) + 'px' }, 'aria-label': `Add a module at ${clock(from)}, ${span(free)} free`,
+        type: 'button', 'data-len': free, 'aria-label': `Add a module at ${clock(from)}, ${span(free)} free`,
         onclick: () => editModule({ start: clock(from), end: clock(from + Math.min(60, free)), group })
       }, `${span(free)} free`, icon('plus'))));
     }
@@ -316,7 +317,7 @@ function dayView() {
       box = run.sec.body;
       if (!seenGroups.has(g)) {
         const mine = loose.filter(x => groupOf(x) === g);
-        box.append(...mine.map(x => h('div.line', {}, h('div.at', {}, h('small', {}, 'Any time')), moduleCard(x))));
+        box.append(...mine.map(x => h('div.line', {}, h('div.at', {}, h('small.solo', {}, 'Any time')), moduleCard(x))));
         run.count += mine.length;
       }
       seenGroups.add(g);
@@ -326,13 +327,35 @@ function dayView() {
     if (live) nowShown = true;
     box.append(h('div.line', {},
       h('div.at', {}, m.start, m.end && h('small', {}, m.end + (e >= 1440 && m.end < m.start ? ' +1' : ''))),
-      moduleCard(m, { live, overlap: cursor != null && s < cursor, height: Math.max(64, Math.min(210, len * 0.9)) })));
+      moduleCard(m, { live, overlap: cursor != null && s < cursor, len })));
     cursor = Math.max(cursor ?? 0, e);
   }
   endRun();
   if (!nowShown && timed.length) view.append(nowLine());
   view.append(h('button.btn.wide', { type: 'button', onclick: () => groupDay() }, 'Group modules'));
+  view.querySelectorAll('[data-len]').forEach(el => el.style.setProperty('--len', el.dataset.len));
   return view;
+}
+
+// Sets how tall modules and groups are drawn. The choice is remembered on this phone.
+const SIZES = ['Titles only', 'Small', 'Medium', 'Normal', 'Large'];
+let size = pref.get('size');
+if (!SIZES[size]) size = 3;
+function sizeBar(view) {
+  const range = h('input', { type: 'range', min: 0, max: SIZES.length - 1, step: 1, value: size, 'aria-label': 'Module size', oninput: () => set(+range.value) });
+  const less = h('button', { type: 'button', 'aria-label': 'Smaller modules', onclick: () => set(size - 1) }, icon('minus'));
+  const more = h('button', { type: 'button', 'aria-label': 'Larger modules', onclick: () => set(size + 1) }, icon('plus'));
+  const set = n => {
+    size = Math.max(0, Math.min(SIZES.length - 1, n));
+    pref.set('size', size);
+    view.dataset.size = size;
+    range.value = size;
+    range.setAttribute('aria-valuetext', SIZES[size]);
+    less.disabled = size === 0;
+    more.disabled = size === SIZES.length - 1;
+  };
+  set(size);
+  return h('div.size', {}, less, range, more);
 }
 
 // One group's section in the day: a header that folds, and the modules below it.
@@ -346,6 +369,7 @@ function groupSection(g, again) {
   } }, icon('down'), h('span', {}, h('b', {}, g.label + (again ? ', continued' : '')), info));
   const el = h('section.group', { 'aria-label': g.label, style: { borderColor: bg } },
     h('div.ghead', { style: { background: bg, color: fg } }, toggle,
+      h('button.gadd', { type: 'button', 'aria-label': `Add module to ${g.label}`, onclick: () => editModule({ group: g.id }) }, icon('plus')),
       h('button.gedit', { type: 'button', 'aria-label': `Edit group ${g.label}`, onclick: () => editGroup(g, null, date) }, 'Edit')), body);
   return {
     el, body,
@@ -559,7 +583,7 @@ function formDialog(title, fields, read, save) {
 function locationField(initial) {
   let url = initial?.url || '';
   const name = h('input', { type: 'text', placeholder: 'Name, address or Google Maps link', autocomplete: 'off', value: initial?.label || (hasPin(initial) ? '' : url) });
-  const pt = h('input', { type: 'text', placeholder: '52.5200, 13.4050', autocomplete: 'off', value: hasPin(initial) ? `${initial.lat}, ${initial.lng}` : '' });
+  const pt = h('input', { type: 'text', autocomplete: 'off', value: hasPin(initial) ? `${initial.lat}, ${initial.lng}` : '' });
   const found = h('div.found', { hidden: true });
   const msg = h('small', { role: 'status', hidden: true });
   const say = t => { msg.textContent = t; msg.hidden = !t; };
@@ -595,7 +619,7 @@ function locationField(initial) {
       h('button.btn', { type: 'button', onclick: search }, 'Find address'),
       h('button.btn', { type: 'button', onclick: () => pickOnMap(parsePoint(pt.value), (a, b) => { setPoint(a, b); say(''); }) }, 'Pick on map')),
     found, msg,
-    h('label', { style: { display: 'block', marginTop: '12px' } }, h('b.lab', {}, 'Coordinates'), pt));
+    h('label', { style: { display: 'block', marginTop: '12px' } }, h('b.lab', {}, 'Coordinates'), pt, h('small', {}, 'Latitude, longitude')));
   return {
     el,
     empty: () => !name.value.trim() && !pt.value.trim(),
@@ -639,13 +663,6 @@ function pickOnMap(point, use) {
 }
 
 /* ---------- module form ---------- */
-function defaultTimes() {
-  const last = modulesOn(date).filter(m => m.start).reduce((a, m) => Math.max(a, mins(m.start) + (length(m) || 60)), 0);
-  let s = last || 540;
-  if (date === today()) s = Math.max(last, Math.ceil(nowMins() / 30) * 30);
-  if (s > 1380) return { start: '', end: '' };
-  return { start: clock(s), end: clock(s + 60) };
-}
 const join = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l.at(-1);
 function suggestTitle(ids) {
   const items = ids.map(i => data.items.get(i)).filter(Boolean), of = k => items.filter(i => i.kind === k).map(i => i.label);
@@ -656,17 +673,18 @@ function suggestTitle(ids) {
 
 function editModule(src = {}) {
   const isNew = !src.id;
-  const base = { date, title: '', notes: '', items: [], loc: null, group: '', ...(src.start === undefined ? defaultTimes() : {}), ...src };
-  let chosen = base.items.filter(i => data.items.has(i)), autoTitle = !base.title, lastStart = base.start;
-  const title = h('input', { type: 'text', value: base.title, placeholder: 'Team meeting', autocomplete: 'off', maxlength: 200, oninput: () => { autoTitle = !title.value; } });
+  const base = { date, title: '', notes: '', items: [], loc: null, group: '', start: '', end: '', ...src };
+  let chosen = base.items.filter(i => data.items.has(i)), autoTitle = !base.title, lastStart = base.start, usual = 0;
+  const title = h('input', { type: 'text', value: base.title, autocomplete: 'off', maxlength: 200, oninput: () => { autoTitle = !title.value; } });
   const day = h('input', { type: 'date', value: base.date });
   const start = h('input', { type: 'time', value: base.start }), end = h('input', { type: 'time', value: base.end });
-  const notes = h('textarea', { value: base.notes, placeholder: 'Agenda, things to bring, door code' });
+  const notes = h('textarea', { value: base.notes });
   const loc = locationField(base.loc);
   const group = groupPicker(data.groups.has(base.group) ? base.group : '', true);
   // Moving the start keeps the length.
   start.addEventListener('change', () => {
     if (start.value && end.value && lastStart) end.value = clock(mins(end.value) + mins(start.value) - mins(lastStart));
+    else if (start.value && !end.value && usual) end.value = clock(mins(start.value) + usual);
     lastStart = start.value;
   });
   const picks = h('div.picks');
@@ -676,6 +694,7 @@ function editModule(src = {}) {
     if (autoTitle) title.value = suggestTitle(chosen);
     if (!on) {
       if (hasPlace(i.loc) && loc.empty()) loc.set(i.loc);
+      if (i.mins) usual = i.mins;
       if (i.mins && start.value) end.value = clock(mins(start.value) + i.mins);
     }
   };
@@ -705,6 +724,7 @@ function editModule(src = {}) {
     delete v.raw;
     await put('modules', { id: src.id || uid(), ...v });
     date = v.date;
+    folded.delete(date + v.group);
     if (tab !== 'map') tab = 'day';
     render();
   });
@@ -765,7 +785,7 @@ function groupDay() {
 
 function editGroup(src, onsaved, day) {
   let color = src ? src.tint : data.groups.size % TINTS.length;
-  const label = h('input', { type: 'text', value: src?.label || '', placeholder: 'Work, Errands, Family', autocomplete: 'off', maxlength: 100 });
+  const label = h('input', { type: 'text', value: src?.label || '', autocomplete: 'off', maxlength: 100 });
   const list = day && memberList(day, src.id);
   const d = formDialog(src ? 'Edit group' : 'New group', [
     h('label.f', {}, h('b', {}, 'Group name'), label),
@@ -787,8 +807,8 @@ function editGroup(src, onsaved, day) {
 function editItem(src, onsaved) {
   const it = src || { kind: 'person', label: '', photo: '', mins: 0, loc: null };
   let photo = it.photo, kind = it.kind;
-  const label = h('input', { type: 'text', value: it.label, placeholder: 'Anna, Office, Gym', autocomplete: 'off', maxlength: 200, oninput: () => drawPhoto() });
-  const len = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 1439, step: 5, value: it.mins || '', placeholder: '60' });
+  const label = h('input', { type: 'text', value: it.label, autocomplete: 'off', maxlength: 200, oninput: () => drawPhoto() });
+  const len = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 1439, step: 5, value: it.mins || '' });
   const loc = locationField(it.loc);
   const shot = h('div.photo'), note = h('small.hint', { role: 'status' });
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
@@ -827,7 +847,7 @@ $('#fab').append(icon('plus'));
 $('#fab').addEventListener('click', () => tab === 'saved' ? editItem() : editModule());
 
 let touch = null;
-$('#main').addEventListener('touchstart', e => { touch = tab === 'day' && e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+$('#main').addEventListener('touchstart', e => { touch = tab === 'day' && e.touches.length === 1 && !e.target.closest('.size') ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
 $('#main').addEventListener('touchend', e => {
   if (!touch) return;
   const dx = e.changedTouches[0].clientX - touch[0], dy = e.changedTouches[0].clientY - touch[1];
