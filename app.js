@@ -61,17 +61,25 @@ function span(n) {
 
 /* ---------- storage (IndexedDB, on this device only) ---------- */
 let db;
-const data = { modules: new Map(), items: new Map() };
+const data = { modules: new Map(), items: new Map(), groups: new Map() };
+const STORES = ['modules', 'items', 'groups'];
 const done = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 
 async function openDb() {
-  const req = indexedDB.open('dayplan', 1);
-  req.onupgradeneeded = () => {
-    req.result.createObjectStore('modules', { keyPath: 'id' });
-    req.result.createObjectStore('items', { keyPath: 'id' });
+  const req = indexedDB.open('dayplan', 2);
+  req.onupgradeneeded = e => {
+    if (e.oldVersion < 1) {
+      req.result.createObjectStore('modules', { keyPath: 'id' });
+      req.result.createObjectStore('items', { keyPath: 'id' });
+    }
+    // Version 2 adds groups. Existing plans stay as they are.
+    const groups = req.result.createObjectStore('groups', { keyPath: 'id' });
+    ['Morning', 'Afternoon', 'Evening'].forEach((label, i) => groups.put({ id: 'g-' + label.toLowerCase(), label, tint: i, made: i }));
   };
+  req.onblocked = () => toast('Close other Dayplan tabs to finish the update.');
   db = await done(req);
-  for (const s of ['modules', 'items'])
+  db.onversionchange = () => db.close();
+  for (const s of STORES)
     for (const r of await done(db.transaction(s).objectStore(s).getAll())) data[s].set(r.id, r);
 }
 function write(stores, fn) {
@@ -191,6 +199,9 @@ const KINDS = { person: 'Person', place: 'Place', activity: 'Activity' };
 const GROUPS = { person: 'People', place: 'Places', activity: 'Activities' };
 const byLabel = (a, b) => a.label.localeCompare(b.label);
 const itemsOf = kind => [...data.items.values()].filter(i => i.kind === kind).sort(byLabel);
+const groupList = () => [...data.groups.values()].sort((a, b) => a.made - b.made);
+const groupOf = m => data.groups.get(m.group) || null;
+const tint = g => TINTS[g.tint] || TINTS[0];
 const attached = m => (m.items || []).map(id => data.items.get(id)).filter(Boolean);
 const modulesOn = d => [...data.modules.values()].filter(m => m.date === d)
   .sort((a, b) => (a.start || '').localeCompare(b.start || '') || (a.end || '').localeCompare(b.end || ''));
@@ -266,34 +277,84 @@ function dayView() {
     return view;
   }
   const loose = all.filter(m => !m.start), timed = all.filter(m => m.start);
-  if (loose.length) {
-    view.append(h('h2.sub', {}, 'Any time'), ...loose.map(m => moduleCard(m)));
+  const timedGroups = new Set(timed.map(groupOf).filter(Boolean));
+  // Any-time modules join their group's section. Without a timed section they are listed first.
+  const early = loose.filter(m => !timedGroups.has(groupOf(m)));
+  if (early.length) {
+    view.append(h('h2.sub', {}, 'Any time'), ...early.filter(m => !groupOf(m)).map(m => moduleCard(m)));
+    for (const g of groupList()) {
+      const mine = early.filter(m => groupOf(m) === g);
+      if (mine.length) {
+        const sec = groupSection(g);
+        sec.body.append(...mine.map(m => moduleCard(m)));
+        sec.finish(mine.length);
+        view.append(sec.el);
+      }
+    }
     if (timed.length) view.append(h('h2.sub', {}, 'Schedule'));
   }
-  const now = date === today() ? nowMins() : -1;
-  let nowShown = now < 0, cursor = null;
+  const now = date === today() ? nowMins() : -1, seenGroups = new Set();
+  let nowShown = now < 0, cursor = null, run = null;
   const nowLine = () => { nowShown = true; return h('div.nowline', { 'aria-label': `Now, ${clock(now)}` }, clock(now)); };
+  const endRun = () => { run?.sec.finish(run.count, run.from, run.to, now); run = null; };
   for (const m of timed) {
-    const s = mins(m.start), len = length(m), e = s + len;
+    const s = mins(m.start), len = length(m), e = s + len, g = groupOf(m);
+    if (run && run.g !== g) endRun();
+    let box = run ? run.sec.body : view;
     if (cursor != null && s - cursor >= 15) {
-      const from = cursor, free = s - cursor;
-      if (!nowShown && now < from) view.append(nowLine());
-      const gap = h('div.line', {}, h('span'), h('button.gap', {
+      const from = cursor, free = s - cursor, group = run ? g.id : '';
+      if (!nowShown && now < from) box.append(nowLine());
+      box.append(h('div.line', {}, h('span'), h('button.gap', {
         type: 'button', style: { height: Math.min(130, free * 0.55) + 'px' }, 'aria-label': `Add a module at ${clock(from)}, ${span(free)} free`,
-        onclick: () => editModule({ start: clock(from), end: clock(from + Math.min(60, free)) })
-      }, `${span(free)} free`, icon('plus')));
-      view.append(gap);
-      if (!nowShown && now < s) view.append(nowLine());
-    } else if (!nowShown && now < s) view.append(nowLine());
+        onclick: () => editModule({ start: clock(from), end: clock(from + Math.min(60, free)), group })
+      }, `${span(free)} free`, icon('plus'))));
+    }
+    if (!nowShown && now < s) box.append(nowLine());
+    if (g && !run) {
+      run = { g, sec: groupSection(g, seenGroups.has(g)), count: 0, from: s, to: e };
+      view.append(run.sec.el);
+      box = run.sec.body;
+      if (!seenGroups.has(g)) {
+        const mine = loose.filter(x => groupOf(x) === g);
+        box.append(...mine.map(x => h('div.line', {}, h('div.at', {}, h('small', {}, 'Any time')), moduleCard(x))));
+        run.count += mine.length;
+      }
+      seenGroups.add(g);
+    }
+    if (run) { run.count++; run.to = Math.max(run.to, e); }
     const live = now >= s && now < e;
     if (live) nowShown = true;
-    view.append(h('div.line', {},
+    box.append(h('div.line', {},
       h('div.at', {}, m.start, m.end && h('small', {}, m.end + (e >= 1440 && m.end < m.start ? ' +1' : ''))),
       moduleCard(m, { live, overlap: cursor != null && s < cursor, height: Math.max(64, Math.min(210, len * 0.9)) })));
     cursor = Math.max(cursor ?? 0, e);
   }
+  endRun();
   if (!nowShown && timed.length) view.append(nowLine());
+  view.append(h('button.btn.wide', { type: 'button', onclick: () => groupDay() }, 'Group modules'));
   return view;
+}
+
+// One group's section in the day: a header that folds, and the modules below it.
+const folded = new Set();
+function groupSection(g, again) {
+  const key = date + g.id, [bg, fg] = tint(g);
+  const body = h('div.gbody', { hidden: folded.has(key) }), info = h('small');
+  const toggle = h('button.fold', { type: 'button', 'aria-expanded': String(!folded.has(key)), onclick: () => {
+    folded.has(key) ? folded.delete(key) : folded.add(key);
+    render();
+  } }, icon('down'), h('span', {}, h('b', {}, g.label + (again ? ', continued' : '')), info));
+  const el = h('section.group', { 'aria-label': g.label, style: { borderColor: bg } },
+    h('div.ghead', { style: { background: bg, color: fg } }, toggle,
+      h('button.gedit', { type: 'button', 'aria-label': `Edit group ${g.label}`, onclick: () => editGroup(g, null, date) }, 'Edit')), body);
+  return {
+    el, body,
+    finish(count, from, to, now) {
+      const n = `${count} ${count === 1 ? 'module' : 'modules'}`;
+      info.textContent = from == null ? n : `${clock(from)}${to > from ? '–' + clock(to) : ''}, ${n}`;
+      if (from != null && now >= from && now < to) el.classList.add('live');
+    }
+  };
 }
 
 function mapView() {
@@ -315,10 +376,13 @@ function startDayMap() {
 
 function savedView() {
   const view = h('div.view');
+  const groups = [h('h2.sub', {}, 'Groups'), h('div.chips', {},
+    groupList().map(g => h('button.chip', { type: 'button', style: { background: tint(g)[0], color: tint(g)[1], borderColor: tint(g)[0] }, onclick: () => editGroup(g) }, g.label)),
+    h('button.chip.new', { type: 'button', onclick: () => editGroup() }, icon('plus'), 'New group'))];
   if (!data.items.size) {
     view.append(h('div.empty', {}, h('h2', {}, 'Save what you reuse'),
       h('p', {}, 'Store people, places and activities once, with a picture. Then add them to any module with one tap.'),
-      h('button.btn.main', { type: 'button', onclick: () => editItem() }, 'Add saved item')));
+      h('button.btn.main', { type: 'button', onclick: () => editItem() }, 'Add saved item')), ...groups);
     return view;
   }
   for (const k in GROUPS) {
@@ -326,6 +390,7 @@ function savedView() {
     if (list.length) view.append(h('h2.sub', {}, GROUPS[k]), h('div.grid', {}, list.map(i =>
       h('button.item', { type: 'button', onclick: () => editItem(i) }, picture(i), h('span', {}, i.label)))));
   }
+  view.append(...groups);
   return view;
 }
 
@@ -348,7 +413,7 @@ function settingsView() {
 
 /* ---------- backup ---------- */
 async function backup() {
-  const out = { app: 'dayplan', version: 1, saved: new Date().toISOString(), modules: [...data.modules.values()], items: [...data.items.values()] };
+  const out = { app: 'dayplan', version: 2, saved: new Date().toISOString(), modules: [...data.modules.values()], items: [...data.items.values()], groups: groupList() };
   const name = `dayplan-backup-${today()}.json`;
   const blob = new Blob([JSON.stringify(out)], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: name });
@@ -370,25 +435,29 @@ function cleanLoc(l) {
   return hasPlace(out) ? out : null;
 }
 async function restore(file) {
-  let mods, items;
+  let mods, items, groups;
   try {
     const j = JSON.parse(await file.text());
     if (j.app !== 'dayplan' || !Array.isArray(j.modules) || !Array.isArray(j.items)) throw 0;
     mods = j.modules.filter(m => m && str(m.id) && /^\d{4}-\d\d-\d\d$/.test(m.date) && !isNaN(toDate(m.date))).map(m => ({
-      id: m.id, date: m.date, title: str(m.title, 300) || 'Untitled', start: time(m.start), end: time(m.end), notes: str(m.notes),
+      id: m.id, date: m.date, title: str(m.title, 300) || 'Untitled', start: time(m.start), end: time(m.end), notes: str(m.notes), group: str(m.group, 100),
       items: Array.isArray(m.items) ? m.items.filter(x => typeof x === 'string') : [], loc: cleanLoc(m.loc) }));
     items = j.items.filter(i => i && str(i.id) && Object.hasOwn(KINDS, i.kind)).map(i => ({
       id: i.id, kind: i.kind, label: str(i.label, 300) || 'Untitled', photo: safePhoto(i.photo) ? i.photo : '', mins: Number(i.mins) || 0, loc: cleanLoc(i.loc) }));
+    groups = (Array.isArray(j.groups) ? j.groups : []).filter(g => g && str(g.id)).map(g => ({
+      id: g.id, label: str(g.label, 300) || 'Untitled', tint: TINTS[g.tint] ? Number(g.tint) : 0, made: Number(g.made) || 0 }));
   } catch { return toast('That file isn’t a Dayplan backup. Choose a dayplan-backup .json file.'); }
   if (data.modules.size + data.items.size && !confirm(`Add ${mods.length} modules and ${items.length} saved items from this backup? Entries that exist in both are replaced by the backup version.`)) return;
   try {
-    await write(['modules', 'items'], tx => {
+    await write(STORES, tx => {
       mods.forEach(m => tx.objectStore('modules').put(m));
       items.forEach(i => tx.objectStore('items').put(i));
+      groups.forEach(g => tx.objectStore('groups').put(g));
     });
   } catch { return toast('Couldn’t restore. Your phone may be out of storage.'); }
   mods.forEach(m => data.modules.set(m.id, m));
   items.forEach(i => data.items.set(i.id, i));
+  groups.forEach(g => data.groups.set(g.id, g));
   render();
   toast('Backup restored');
 }
@@ -437,7 +506,8 @@ function openDetail(id) {
     h('div.bar', {}, h('h2', {}, m.title), closeBtn(() => d.close())),
     h('div.scroll', {},
       h('p.when', {}, fmt(m.date, { weekday: 'long', day: 'numeric', month: 'long' }), h('br'),
-        m.start ? `${m.start}${m.end ? '–' + m.end : ''}${len ? ` (${span(len)})` : ''}` : 'Any time'),
+        m.start ? `${m.start}${m.end ? '–' + m.end : ''}${len ? ` (${span(len)})` : ''}` : 'Any time',
+        groupOf(m) && [h('br'), `Group: ${groupOf(m).label}`]),
       m.notes && h('p.notes', {}, m.notes),
       items.length > 0 && h('div.people', {}, items.map(i => h('div', {}, picture(i), i.label))),
       mini,
@@ -586,13 +656,14 @@ function suggestTitle(ids) {
 
 function editModule(src = {}) {
   const isNew = !src.id;
-  const base = { date, title: '', notes: '', items: [], loc: null, ...(src.start === undefined ? defaultTimes() : {}), ...src };
+  const base = { date, title: '', notes: '', items: [], loc: null, group: '', ...(src.start === undefined ? defaultTimes() : {}), ...src };
   let chosen = base.items.filter(i => data.items.has(i)), autoTitle = !base.title, lastStart = base.start;
   const title = h('input', { type: 'text', value: base.title, placeholder: 'Team meeting', autocomplete: 'off', maxlength: 200, oninput: () => { autoTitle = !title.value; } });
   const day = h('input', { type: 'date', value: base.date });
   const start = h('input', { type: 'time', value: base.start }), end = h('input', { type: 'time', value: base.end });
   const notes = h('textarea', { value: base.notes, placeholder: 'Agenda, things to bring, door code' });
   const loc = locationField(base.loc);
+  const group = groupPicker(data.groups.has(base.group) ? base.group : '', true);
   // Moving the start keeps the length.
   start.addEventListener('change', () => {
     if (start.value && end.value && lastStart) end.value = clock(mins(end.value) + mins(start.value) - mins(lastStart));
@@ -616,13 +687,14 @@ function editModule(src = {}) {
     }),
     h('button.pick', { type: 'button', onclick: () => editItem(null, i => { choose(i); drawPicks(); }) }, h('div.pic.add', {}, icon('plus')), h('span', {}, 'New')));
   drawPicks();
-  const read = () => ({ title: title.value.trim(), date: day.value, start: start.value, end: end.value, notes: notes.value.trim(), items: chosen, loc: loc.read(), raw: loc.bad() });
+  const read = () => ({ title: title.value.trim(), date: day.value, start: start.value, end: end.value, notes: notes.value.trim(), items: chosen, group: group.value(), loc: loc.read(), raw: loc.bad() });
   formDialog(isNew ? 'New module' : 'Edit module', [
     h('b.lab', {}, 'Add from saved'), picks,
     h('label.f', {}, h('b', {}, 'Name'), title),
     h('label.f', {}, h('b', {}, 'Date'), day),
     h('div.two', {}, h('label.f', {}, h('b', {}, 'Start'), start), h('label.f', {}, h('b', {}, 'End'), end)),
     h('small.hint', {}, 'Leave the times empty for something you can do any time that day.'),
+    h('div.f', {}, h('b', {}, 'Group'), group.el),
     h('label.f', {}, h('b', {}, 'Notes'), notes),
     loc.el
   ], read, async v => {
@@ -635,6 +707,79 @@ function editModule(src = {}) {
     date = v.date;
     if (tab !== 'map') tab = 'day';
     render();
+  });
+}
+
+/* ---------- groups ---------- */
+function groupPicker(value, none, onpick) {
+  const el = h('div.chips', { role: 'group', 'aria-label': 'Group' });
+  const pick = id => { value = id; draw(); onpick?.(id); };
+  const chip = (id, label, g) => h('button.chip', { type: 'button', 'aria-pressed': String(value === id), onclick: () => pick(id),
+    style: g && { background: tint(g)[0], color: tint(g)[1], borderColor: tint(g)[0] } }, value === id && icon('check'), label);
+  const draw = () => el.replaceChildren(...[none && chip('', 'No group'), ...groupList().map(g => chip(g.id, g.label, g)),
+    h('button.chip.new', { type: 'button', onclick: () => editGroup(null, g => pick(g.id)) }, icon('plus'), 'New group')].filter(Boolean));
+  draw();
+  return { el, value: () => value };
+}
+
+// Tick list of one day's modules. Ticked modules belong to the group.
+function memberList(day, groupId) {
+  const el = h('div.members'), mods = modulesOn(day);
+  let on = new Set();
+  const load = id => {
+    on = new Set(mods.filter(m => id && m.group === id).map(m => m.id));
+    el.replaceChildren(...mods.map(m => {
+      const other = groupOf(m);
+      return h('label', {}, h('input', { type: 'checkbox', checked: on.has(m.id), onchange: e => { e.target.checked ? on.add(m.id) : on.delete(m.id); } }),
+        h('span', {}, h('b', {}, m.title), h('small', {}, (m.start || 'Any time') + (other && other.id !== id ? `, now in ${other.label}` : ''))));
+    }));
+  };
+  load(groupId);
+  return {
+    el, load, value: () => [...on].sort(),
+    // Returns the modules that change when this list is saved for the group.
+    changes: id => mods.filter(m => on.has(m.id) !== (m.group === id)).map(m => ({ ...m, group: on.has(m.id) ? id : '' }))
+  };
+}
+async function saveGroup(group, mods) {
+  await write(['groups', 'modules'], tx => {
+    if (group) tx.objectStore('groups').put(group);
+    mods.forEach(m => tx.objectStore('modules').put(m));
+  });
+  if (group) data.groups.set(group.id, group);
+  mods.forEach(m => data.modules.set(m.id, m));
+  render();
+}
+
+function groupDay() {
+  const list = memberList(date, '');
+  const pick = groupPicker('', false, id => list.load(id));
+  formDialog('Group modules', [
+    h('b.lab', {}, 'Group'), pick.el,
+    h('div.f', {}, h('b', {}, 'Modules on ' + fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })), list.el)
+  ], () => ({ group: pick.value(), mods: list.value() }), async v => {
+    if (!v.group) return 'Choose a group, or create a new one.';
+    await saveGroup(null, list.changes(v.group));
+  });
+}
+
+function editGroup(src, onsaved, day) {
+  let color = src ? src.tint : data.groups.size % TINTS.length;
+  const label = h('input', { type: 'text', value: src?.label || '', placeholder: 'Work, Errands, Family', autocomplete: 'off', maxlength: 100 });
+  const list = day && memberList(day, src.id);
+  const d = formDialog(src ? 'Edit group' : 'New group', [
+    h('label.f', {}, h('b', {}, 'Group name'), label),
+    h('div.f', { role: 'radiogroup', 'aria-label': 'Color' }, h('b', {}, 'Color'), h('div.dots', {}, TINTS.map(([bg, fg], i) =>
+      h('label', {}, h('input', { type: 'radio', name: 'tint', checked: i === color, 'aria-label': ['Yellow', 'Mint', 'Lilac', 'Pink', 'Blue', 'Green'][i], onchange: () => { color = i; } }),
+        h('span', { style: { background: bg, color: fg } }, icon('check')))))),
+    list && h('div.f', {}, h('b', {}, 'Modules on ' + fmt(day, { weekday: 'long', day: 'numeric', month: 'long' })), list.el),
+    src && h('button.btn.bad.wide', { type: 'button', onclick: () => { d.close(); remove('groups', src).catch(saveFailed); } }, 'Delete group'),
+    src && h('small.hint', {}, 'Deleting a group keeps its modules.')
+  ], () => ({ label: label.value.trim(), color, mods: list ? list.value() : [] }), async v => {
+    if (!v.label) return 'Give the group a name.';
+    const rec = { id: src?.id || uid(), label: v.label, tint: v.color, made: src?.made ?? Date.now() };
+    await saveGroup(rec, list ? list.changes(rec.id) : []);
+    onsaved?.(rec);
   });
 }
 
